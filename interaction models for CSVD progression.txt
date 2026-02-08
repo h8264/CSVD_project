@@ -1,0 +1,223 @@
+# Complete analysis of all models for CSVD progression
+
+rm(list = ls())
+library(dplyr)
+library(tidyr)
+library(openxlsx)
+
+# ========== 1. Main Analysis: Delta_CSVD ~ alps*score ==========
+load_data <- function() {
+  # Load longitudinal data
+  dt <- read.csv("data.csv")
+  
+  # Convert to factors
+  factor_vars <- c('Sex', 'Education', 'Ethnicity', 'E4_DM2', 
+                   'I9_HYPTENSESS', 'I9_CEREBVASC', 'HLD', 'Smoking_status')
+  dt <- dt %>% mutate(across(all_of(factor_vars), as.factor))
+  
+  return(dt)
+}
+
+# Run main analysis
+run_main_analysis <- function(dt) {
+  # Filter complete cases
+  dt <- dt[!is.na(dt$Delta_CSVD_burden), ]
+  
+  # Define delta variables
+  delta_vars <- c("Delta_PVH", "Delta_DWMH", "Delta_Fezakasscore", 
+                  "Delta_EPVS", "Delta_LI", "Delta_CMB", "Delta_CSVD_burden")
+  
+  results_list <- list()
+  
+  for (var in delta_vars) {
+    # Fit model
+    fit <- lm(as.formula(paste(var, "~ vrf.score*alps + Ethnicity + FA + MD")), data = dt)
+    sum_fit <- summary(fit)
+    
+    # Extract coefficients
+    results_list[[var]] <- data.frame(
+      Variable = var,
+      alps_beta = sum_fit$coefficients[3, 1],
+      alps_LCI = confint(fit)[3, 1],
+      alps_UCI = confint(fit)[3, 2],
+      alps_P = sum_fit$coefficients[3, 4],
+      int_beta = sum_fit$coefficients[nrow(sum_fit$coefficients), 1],
+      int_LCI = confint(fit)[nrow(sum_fit$coefficients), 1],
+      int_UCI = confint(fit)[nrow(sum_fit$coefficients), 2],
+      int_P = sum_fit$coefficients[nrow(sum_fit$coefficients), 4],
+      N = nobs(fit)
+    )
+  }
+  
+  return(bind_rows(results_list))
+}
+
+# ========== 2. Analysis with Baseline Adjustment ==========
+run_adj_analysis <- function(dt) {
+  # Variable mapping
+  delta_vars <- c("Delta_PVH", "Delta_DWMH", "Delta_Fezakasscore", 
+                  "Delta_EPVS", "Delta_LI", "Delta_CMB", "Delta_CSVD_burden")
+  baseline_vars <- c('PVH.exist', 'DWMH.exist', 'Fezakasscore.exist', 
+                     'EPVS.exist', 'LI.exist', 'CMB.exist', 'CSVD_burden_score_norm')
+  
+  results_list <- list()
+  
+  for (i in 1:length(delta_vars)) {
+    delta_var <- delta_vars[i]
+    baseline_var <- baseline_vars[i]
+    
+    if (!baseline_var %in% names(dt)) next
+    
+    # Fit model with baseline adjustment
+    formula_str <- paste0(delta_var, " ~ vrf.score*alps + ", baseline_var, " + Ethnicity + FA + MD")
+    fit <- lm(as.formula(formula_str), data = dt)
+    sum_fit <- summary(fit)
+    
+    results_list[[delta_var]] <- data.frame(
+      Variable = delta_var,
+      alps_beta = sum_fit$coefficients[3, 1],
+      alps_LCI = confint(fit)[3, 1],
+      alps_UCI = confint(fit)[3, 2],
+      alps_P = sum_fit$coefficients[3, 4],
+      int_beta = sum_fit$coefficients[nrow(sum_fit$coefficients), 1],
+      int_LCI = confint(fit)[nrow(sum_fit$coefficients), 1],
+      int_UCI = confint(fit)[nrow(sum_fit$coefficients), 2],
+      int_P = sum_fit$coefficients[nrow(sum_fit$coefficients), 4],
+      N = nobs(fit)
+    )
+  }
+  
+  return(bind_rows(results_list))
+}
+
+# ========== 3. Three-Way Interaction Analysis ==========
+run_three_way_analysis <- function(dt) {  # 添加 dt 参数
+  # Variable definitions
+  variable_map <- list(
+    list(y = "Delta_CSVD_burden", baseline = "CSVD_burden_score_norm", name = "CSVD burden"),
+    list(y = "Delta_LI", baseline = "LI.exist", name = "LI"),
+    list(y = "Delta_CMB", baseline = "CMB.exist", name = "CMB"),
+    list(y = "Delta_EPVS", baseline = "EPVS.exist", name = "EPVS"),
+    list(y = "Delta_Fezakasscore", baseline = "Fezakasscore", name = "TWMH"),
+    list(y = "Delta_DWMH", baseline = "DWMH.exist", name = "DWMH"),
+    list(y = "Delta_PVH", baseline = "PVH.exist", name = "PVH")
+  )
+  
+  results_list <- list()
+  
+  for (i in seq_along(variable_map)) {
+    item <- variable_map[[i]]
+    form <- as.formula(paste(item$y, "~ score * alps *", item$baseline, "+ Ethnicity + FA + MD"))
+    fit <- lm(form, data = dt)
+    
+    # Extract coefficients
+    coef_summary <- summary(fit)$coefficients
+    confint_mat <- confint(fit, level = 0.95)
+    
+    results_list[[i]] <- data.frame(
+      Variable = item$name,
+      Term = rownames(coef_summary),
+      beta = coef_summary[, "Estimate"],
+      LCI = confint_mat[, 1],
+      UCI = confint_mat[, 2],
+      P = coef_summary[, "Pr(>|t|)"],
+      N = nobs(fit)
+    )
+  }
+  
+  return(bind_rows(results_list))
+}
+
+# ========== 4. Stratified Analysis by JN Points ==========
+run_jn_stratified_analysis <- function(dt) {
+  # Load JN points
+  jn_points <- read.csv("JN_Points_Summary.csv")
+  jn_list <- setNames(jn_points$JN_Point_Z, jn_points$Baseline_Variable)
+  
+  # Standardize variables
+  cont_vars <- c("vrf.score", "alps", "FA", "MD", "CSVD_burden_score_norm",
+                 "PVH.exist", "DWMH.exist", "Fezakasscore", "EPVS.exist", 
+                 "LI.exist", "CMB.exist")
+  dt <- dt %>% mutate(across(all_of(cont_vars), ~ as.numeric(scale(.))))
+  
+  # Define variables
+  delta_vars <- c("Delta_PVH", "Delta_DWMH", "Delta_Fezakasscore", 
+                  "Delta_EPVS", "Delta_LI", "Delta_CMB", "Delta_CSVD_burden")
+  baseline_vars <- c('PVH.exist', 'DWMH.exist', 'Fezakasscore', 
+                     'EPVS.exist', 'LI.exist', 'CMB.exist', 'CSVD_burden_score_norm')
+  
+  results_list <- list()
+  
+  for (i in 1:length(delta_vars)) {
+    delta_var <- delta_vars[i]
+    baseline_var <- baseline_vars[i]
+    
+    # Get JN point
+    jn_point_z <- jn_list[[baseline_var]]
+    
+    # Stratify data
+    dt$stratum <- ifelse(dt[[baseline_var]] >= jn_point_z, "Above_JN", "Below_JN")
+    dt$stratum <- factor(dt$stratum, levels = c("Below_JN", "Above_JN"))
+    
+    stratum_results <- data.frame()
+    
+    for (stratum in levels(dt$stratum)) {
+      stratum_data <- dt[dt$stratum == stratum, ]
+      if (nrow(stratum_data) < 10) next
+      
+      # Fit model
+      formula_str <- paste0(delta_var, " ~ vrf.score*alps + Ethnicity + FA + MD")
+      fit <- lm(as.formula(formula_str), data = stratum_data)
+      sum_fit <- summary(fit)
+      
+      stratum_results <- rbind(stratum_results, data.frame(
+        Variable = delta_var,
+        Stratum = stratum,
+        alps_beta = sum_fit$coefficients[3, 1],
+        alps_LCI = confint(fit)[3, 1],
+        alps_UCI = confint(fit)[3, 2],
+        alps_P = sum_fit$coefficients[3, 4],
+        int_beta = sum_fit$coefficients[nrow(sum_fit$coefficients), 1],
+        int_LCI = confint(fit)[nrow(sum_fit$coefficients), 1],
+        int_UCI = confint(fit)[nrow(sum_fit$coefficients), 2],
+        int_P = sum_fit$coefficients[nrow(sum_fit$coefficients), 4],
+        N = nrow(stratum_data)
+      ))
+    }
+    
+    results_list[[delta_var]] <- stratum_results
+  }
+  
+  return(bind_rows(results_list))
+}
+
+# ========== 5. Execute All Analyses ==========
+main <- function() {
+  # Load data
+  dt <- load_data()
+  
+  # Run analyses
+  results_main <- run_main_analysis(dt)
+  results_adj <- run_adj_analysis(dt)
+  results_three_way <- run_three_way_analysis(dt)  # 传入 dt
+  results_jn <- run_jn_stratified_analysis(dt)
+  
+  # Save results to Excel
+  wb <- createWorkbook()
+  
+  addWorksheet(wb, "main_analysis")
+  writeData(wb, sheet = "main_analysis", x = results_main)
+  
+  addWorksheet(wb, "adjusted_analysis")
+  writeData(wb, sheet = "adjusted_analysis", x = results_adj)
+  
+  addWorksheet(wb, "three_way_interaction")
+  writeData(wb, sheet = "three_way_interaction", x = results_three_way)
+  
+  addWorksheet(wb, "jn_stratified")
+  writeData(wb, sheet = "jn_stratified", x = results_jn)
+  
+  saveWorkbook(wb, "All_Models_Results.xlsx", overwrite = TRUE)  # 移除多余括号
+}
+
+main()

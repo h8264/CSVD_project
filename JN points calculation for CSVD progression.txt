@@ -1,0 +1,80 @@
+# Calculate Johnson-Neyman points for interaction analysis
+rm(list = ls())
+library(dplyr)
+
+# Load data
+dt <- read.csv("data4.csv")
+
+# Factor conversion
+factor_vars <- c('ALPS_4group', 'Sex', 'Education', 'Ethnicity', 'E4_DM2', 
+                 'I9_HYPTENSESS', 'I9_CEREBVASC', 'HLD', 'Smoking_status')
+dt <- dt %>% mutate(across(all_of(factor_vars), as.factor))
+
+# Standardize continuous variables
+cont_vars <- c("score", "alps", "FA", "MD", "CSVD_burden_score_norm", 
+               "PVH.exist", "DWMH.exist", "Fezakasscore", "EPVS.exist", 
+               "LI.exist", "CMB.exist")
+dt <- dt %>% mutate(across(all_of(cont_vars), ~ as.numeric(scale(.))))
+
+# Variable definitions
+variable_map <- list(
+  list(y = "Delta_CSVD_burden", baseline = "CSVD_burden_score_norm", name = "CSVD burden"),
+  list(y = "Delta_LI", baseline = "LI.exist", name = "LI"),
+  list(y = "Delta_CMB", baseline = "CMB.exist", name = "CMB"),
+  list(y = "Delta_EPVS", baseline = "EPVS.exist", name = "EPVS"),
+  list(y = "Delta_Fezakasscore", baseline = "Fezakasscore", name = "TWMH"),
+  list(y = "Delta_DWMH", baseline = "DWMH.exist", name = "DWMH"),
+  list(y = "Delta_PVH", baseline = "PVH.exist", name = "PVH")
+)
+
+# Calculate JN points
+jn_points <- data.frame()
+
+for (i in seq_along(variable_map)) {
+  item <- variable_map[[i]]
+  form <- as.formula(paste(item$y, "~ score * alps *", item$baseline, "+ Ethnicity + FA + MD"))
+  fit <- lm(form, data = dt)
+  betas <- coef(fit)
+  v_cov <- vcov(fit)
+  
+  # Define variable names
+  t2w <- "score:alps"
+  t3w <- paste0("score:alps:", item$baseline)
+  
+  # Create sequence for z-scores
+  z_seq <- seq(-2, 2, length.out = 500)
+  
+  # Calculate conditional effects and standard errors
+  eff <- betas[t2w] + betas[t3w] * z_seq
+  se <- sqrt(v_cov[t2w, t2w] + (z_seq^2) * v_cov[t3w, t3w] + 2 * z_seq * v_cov[t2w, t3w])
+  
+  # Calculate upper confidence interval
+  upper <- eff + 1.96 * se
+  
+  # Find JN point (where upper CI crosses 0)
+  jn_point_z <- z_seq[which.min(abs(upper - 0))]
+  
+  # Get three-way interaction p-value
+  coeff_summary <- summary(fit)$coefficients
+  p_3way <- ifelse(t3w %in% rownames(coeff_summary), 
+                   coeff_summary[t3w, "Pr(>|t|)"], 
+                   NA)
+  
+  # Get sample size
+  n_obs <- nrow(na.omit(dt[, c(item$y, "score", "alps", item$baseline, "Ethnicity", "FA", "MD")]))
+  
+  # Add to results
+  jn_points <- rbind(jn_points, data.frame(
+    Metric = item$name,
+    Dependent_Variable = item$y,
+    Baseline_Variable = item$baseline,
+    JN_Point_Z = round(jn_point_z, 4),
+    Score_ALPS_Interaction_Coefficient = round(betas[t2w], 4),
+    Three_Way_Interaction_Coefficient = round(betas[t3w], 4),
+    Three_Way_Interaction_P_Value = format(p_3way, scientific = TRUE, digits = 3),
+    Sample_Size = n_obs
+  ))
+}
+
+# Save JN points
+write.csv(jn_points, "JN_Points_Summary.csv", row.names = FALSE)

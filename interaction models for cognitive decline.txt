@@ -1,0 +1,226 @@
+rm(list = ls())
+library(dplyr)
+library(tidyr)
+library(openxlsx)
+
+dt <- read.csv("data.csv")
+
+# Factor conversion
+dt$Ethnicity <- as.factor(dt$Ethnicity)
+dt$Education <- as.factor(dt$Education)
+
+# Variable definitions
+variable_map <- list(
+  list(y = "Delta_Reaction_time", marker = "CSVD_burden_score_norm", name = "CSVD burden"),
+  list(y = "Delta_Reaction_time", marker = "LI.exist", name = "LI"),
+  list(y = "Delta_Reaction_time", marker = "CMB.exist", name = "CMB"),
+  list(y = "Delta_Reaction_time", marker = "EPVS.exist", name = "EPVS"),
+  list(y = "Delta_Reaction_time", marker = "Fezakasscore", name = "TWMH"),
+  list(y = "Delta_Reaction_time", marker = "DWMH.exist", name = "DWMH"),
+  list(y = "Delta_Reaction_time", marker = "PVH.exist", name = "PVH")
+)
+path_markers <- sapply(variable_map, function(x) x$marker)
+
+# Standardize continuous variables
+cont_vars <- c("score", "alps", "FA", "MD", "Reaction_time_20023_1", path_markers)
+dt <- dt %>% 
+  mutate(across(all_of(cont_vars), ~ as.numeric(scale(.))))
+
+# ========== 1. Three-Way Interaction Analysis ==========
+three_way_results <- data.frame()
+
+for (i in seq_along(variable_map)) {
+  item <- variable_map[[i]]
+  marker <- item$marker
+  marker_name <- item$name
+  
+  form_str <- paste("Delta_Reaction_time ~ score * alps *", marker, 
+                    "+ Ethnicity + FA + MD + Education + Reaction_time_20023_1")
+  fit <- lm(as.formula(form_str), data = dt)
+  
+  res <- as.data.frame(summary(fit)$coefficients)
+  conf_int <- confint(fit, level = 0.95)
+  
+  res$LCI <- conf_int[, 1]
+  res$UCI <- conf_int[, 2]
+  res$Moderator <- marker_name
+  res$Term <- rownames(res)
+  res$N <- nobs(fit)
+  names(res)[names(res) == "Estimate"] <- "beta"
+  
+  three_way_results <- rbind(three_way_results, res)
+}
+
+# Extract key terms
+three_way_key <- three_way_results %>%
+  filter(Term == "alps" | 
+           grepl(paste0("alps:", path_markers, collapse = "|"), Term) |
+           grepl(paste0(path_markers, ":alps", collapse = "|"), Term) |
+           grepl("score:alps:", Term) | grepl("alps:score:", Term)) %>%
+  mutate(
+    term_type = case_when(
+      Term == "alps" ~ "alps_main",
+      grepl("alps:score:|score:alps:", Term) ~ "three_way_interaction",
+      grepl("alps:", Term) | grepl(":alps", Term) ~ "alps_marker_interaction"
+    )
+  ) %>%
+  select(Moderator, term_type, beta, LCI, UCI, `Pr(>|t|)`, N) %>%
+  pivot_wider(
+    names_from = term_type,
+    values_from = c(beta, LCI, UCI, `Pr(>|t|)`, N),
+    names_glue = "{term_type}_{.value}"
+  ) %>%
+  select(
+    Moderator,
+    alps_main_N, alps_main_beta, alps_main_LCI, alps_main_UCI, alps_main_Pr_._t_._,
+    alps_marker_interaction_N, alps_marker_interaction_beta, alps_marker_interaction_LCI,
+    alps_marker_interaction_UCI, alps_marker_interaction_Pr_._t_._,
+    three_way_interaction_N, three_way_interaction_beta, three_way_interaction_LCI,
+    three_way_interaction_UCI, three_way_interaction_Pr_._t_._
+  )
+
+# ========== 2. JN Point Stratification ==========
+jn_points_df <- read.csv("JN_Points_Cognitive.csv")
+jn_points_list <- setNames(jn_points_df$JN_Point, jn_points_df$Marker)
+jn_stratified_results <- data.frame()
+
+for (i in seq_along(variable_map)) {
+  item <- variable_map[[i]]
+  marker <- item$marker
+  marker_name <- item$name
+  
+  jn_point <- ifelse(marker %in% names(jn_points_list), 
+                     jn_points_list[[marker]], 
+                     median(dt$score, na.rm = TRUE))
+  
+  dt$score_stratum <- ifelse(dt$score >= jn_point, "Above_JN", "Below_JN")
+  dt$score_stratum <- factor(dt$score_stratum, levels = c("Below_JN", "Above_JN"))
+  
+  for (stratum in levels(dt$score_stratum)) {
+    stratum_data <- dt %>% filter(score_stratum == stratum)
+    if (nrow(stratum_data) < 20) next
+    
+    form_str <- paste("Delta_Reaction_time ~ alps *", marker, 
+                      "+ Ethnicity + FA + MD + Education + Reaction_time_20023_1")
+    fit <- lm(as.formula(form_str), data = stratum_data)
+    
+    res <- as.data.frame(summary(fit)$coefficients)
+    conf_int <- confint(fit, level = 0.95)
+    
+    res$LCI <- conf_int[, 1]
+    res$UCI <- conf_int[, 2]
+    res$Moderator <- marker_name
+    res$Term <- rownames(res)
+    res$Stratum <- stratum
+    res$N <- nobs(fit)
+    names(res)[names(res) == "Estimate"] <- "beta"
+    names(res)[names(res) == "Pr(>|t|)"] <- "P"
+    
+    jn_stratified_results <- rbind(jn_stratified_results, res)
+  }
+}
+
+jn_wide <- jn_stratified_results %>%
+  mutate(
+    term_type = case_when(
+      Term == "alps" ~ "alps_main",
+      grepl("alps:", Term) | grepl(":alps", Term) ~ "alps_interaction"
+    )
+  ) %>%
+  select(Moderator, Stratum, term_type, beta, LCI, UCI, P, N) %>%
+  pivot_wider(
+    names_from = c(Stratum, term_type),
+    values_from = c(beta, LCI, UCI, P, N),
+    names_glue = "{Stratum}_{term_type}_{.value}"
+  ) %>%
+  select(
+    Moderator,
+    Below_JN_alps_main_N, Below_JN_alps_main_beta, Below_JN_alps_main_LCI, 
+    Below_JN_alps_main_UCI, Below_JN_alps_main_P,
+    Below_JN_alps_interaction_N, Below_JN_alps_interaction_beta, 
+    Below_JN_alps_interaction_LCI, Below_JN_alps_interaction_UCI, 
+    Below_JN_alps_interaction_P,
+    Above_JN_alps_main_N, Above_JN_alps_main_beta, Above_JN_alps_main_LCI, 
+    Above_JN_alps_main_UCI, Above_JN_alps_main_P,
+    Above_JN_alps_interaction_N, Above_JN_alps_interaction_beta, 
+    Above_JN_alps_interaction_LCI, Above_JN_alps_interaction_UCI, 
+    Above_JN_alps_interaction_P
+  )
+
+# ========== 3. Mean Score Stratification ==========
+score_mean <- mean(dt$score, na.rm = TRUE)
+dt$score_stratum <- ifelse(dt$score >= score_mean, "High_score", "Low_score")
+dt$score_stratum <- factor(dt$score_stratum, levels = c("Low_score", "High_score"))
+mean_stratified_results <- data.frame()
+
+for (i in seq_along(variable_map)) {
+  item <- variable_map[[i]]
+  marker <- item$marker
+  marker_name <- item$name
+  
+  for (stratum in levels(dt$score_stratum)) {
+    stratum_data <- dt %>% filter(score_stratum == stratum)
+    if (nrow(stratum_data) < 20) next
+    
+    form_str <- paste("Delta_Reaction_time ~ alps *", marker, 
+                      "+ Ethnicity + FA + MD + Education + Reaction_time_20023_1")
+    fit <- lm(as.formula(form_str), data = stratum_data)
+    
+    res <- as.data.frame(summary(fit)$coefficients)
+    conf_int <- confint(fit, level = 0.95)
+    
+    res$LCI <- conf_int[, 1]
+    res$UCI <- conf_int[, 2]
+    res$Moderator <- marker_name
+    res$Term <- rownames(res)
+    res$Stratum <- stratum
+    res$N <- nobs(fit)
+    names(res)[names(res) == "Estimate"] <- "beta"
+    names(res)[names(res) == "Pr(>|t|)"] <- "P"
+    
+    mean_stratified_results <- rbind(mean_stratified_results, res)
+  }
+}
+
+mean_wide <- mean_stratified_results %>%
+  mutate(
+    term_type = case_when(
+      Term == "alps" ~ "alps_main",
+      grepl("alps:", Term) | grepl(":alps", Term) ~ "alps_interaction"
+    )
+  ) %>%
+  select(Moderator, Stratum, term_type, beta, LCI, UCI, P, N) %>%
+  pivot_wider(
+    names_from = c(Stratum, term_type),
+    values_from = c(beta, LCI, UCI, P, N),
+    names_glue = "{Stratum}_{term_type}_{.value}"
+  ) %>%
+  select(
+    Moderator,
+    Low_score_alps_main_N, Low_score_alps_main_beta, Low_score_alps_main_LCI, 
+    Low_score_alps_main_UCI, Low_score_alps_main_P,
+    Low_score_alps_interaction_N, Low_score_alps_interaction_beta, 
+    Low_score_alps_interaction_LCI, Low_score_alps_interaction_UCI, 
+    Low_score_alps_interaction_P,
+    High_score_alps_main_N, High_score_alps_main_beta, High_score_alps_main_LCI, 
+    High_score_alps_main_UCI, High_score_alps_main_P,
+    High_score_alps_interaction_N, High_score_alps_interaction_beta, 
+    High_score_alps_interaction_LCI, High_score_alps_interaction_UCI, 
+    High_score_alps_interaction_P
+  )
+
+# ========== 6. Export Results ==========
+wb <- createWorkbook()
+
+addWorksheet(wb, "three_way_key")
+writeData(wb, sheet = "three_way_key", x = three_way_key, rowNames = FALSE)
+
+addWorksheet(wb, "jn_wide")
+writeData(wb, sheet = "jn_wide", x = jn_wide, rowNames = FALSE)
+
+addWorksheet(wb, "mean_wide")
+writeData(wb, sheet = "mean_wide", x = mean_wide, rowNames = FALSE)
+
+saveWorkbook(wb, 
+             file = "All_Analyses_Complete.xlsx", 
+             overwrite = TRUE)

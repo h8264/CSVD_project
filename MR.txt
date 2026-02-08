@@ -1,0 +1,124 @@
+# ========== MR Analysis: ALPS and CSVD outcomes ==========
+
+rm(list = ls())
+
+required_packages <- c("data.table", "TwoSampleMR", "plinkbinr", "ieugwasr", "dplyr")
+
+for (pkg in required_packages) {
+  if (!require(pkg, character.only = TRUE)) {
+    if (pkg == "TwoSampleMR") {
+      devtools::install_github("MRCIEU/TwoSampleMR")
+    } else if (pkg == "plinkbinr") {
+      devtools::install_github("explodecomputer/plinkbinr")
+    } else if (pkg == "ieugwasr") {
+      devtools::install_github("mrcieu/ieugwasr")
+    } else {
+      install.packages(pkg)
+    }
+    library(pkg, character.only = TRUE)
+  }
+}
+
+process_exposure_data <- function(exposure_file, p_threshold = 5e-8) {
+  exposure_raw <- fread(exposure_file)
+  
+  exposure_filtered <- exposure_raw %>% dplyr::filter(P < p_threshold)
+  exposure_filtered$phenotype <- 'Mean_ALPS_adj'
+  exposure_filtered <- as.data.frame(exposure_filtered)
+  
+  exposure_formatted <- format_data(
+    exposure_filtered,
+    type = 'exposure',
+    header = TRUE,
+    phenotype_col = "phenotype",
+    snp_col = "ID",
+    beta_col = "BETA",
+    se_col = "SE",
+    effect_allele_col = "A1",
+    other_allele_col = "AX",
+    pval_col = "P"
+  )
+  
+  return(exposure_formatted)
+}
+
+perform_ld_clumping <- function(exposure_data, plink_path, bfile_path) {
+  exposure_subset <- subset(exposure_data, pval.exposure < 5e-8)
+  
+  clumped_snps <- ld_clump(
+    clump_kb = 10000,
+    clump_r2 = 0.001,
+    clump_p = 0.99,
+    pop = "EUR",
+    dplyr::tibble(rsid = exposure_subset$SNP, 
+                  pval = exposure_subset$pval.exposure, 
+                  id = exposure_subset$id.exposure),
+    plink_bin = plink_path,
+    bfile = bfile_path
+  )
+  
+  exposure_clumped <- subset(exposure_subset, SNP %in% clumped_snps$rsid)
+  
+  return(exposure_clumped)
+}
+
+process_outcome_data <- function(outcome_file, outcome_name, exposure_snps) {
+  outcome_raw <- fread(outcome_file)
+  outcome_raw$phenotype <- outcome_name
+  outcome_raw <- as.data.frame(outcome_raw)
+  
+  outcome_formatted <- format_data(
+    outcome_raw,
+    type = "outcome",
+    snps = exposure_snps,
+    header = TRUE,
+    phenotype_col = "phenotype",
+    snp_col = "SNP",
+    beta_col = "beta",
+    se_col = "se",
+    effect_allele_col = "RISK_ALLELE",
+    other_allele_col = "OTHER_ALLELE",
+    pval_col = "P_VALUE"
+  )
+  
+  return(outcome_formatted)
+}
+
+perform_mr_analysis <- function(exposure_data, outcome_data, analysis_name) {
+  
+  harmonized_data <- harmonise_data(
+    exposure_dat = exposure_data,
+    outcome_dat = outcome_data,
+    action = 2
+  )
+  
+  mr_results <- mr(harmonized_data)
+  
+  mr_or <- generate_odds_ratios(mr_results)
+  
+  mr_ivw <- mr(harmonized_data, method_list = c('mr_ivw_mre'))
+  mr_ivw_or <- generate_odds_ratios(mr_ivw)
+  
+  results <- list(
+    analysis_name = analysis_name,
+    harmonized_data = harmonized_data,
+    mr_results_all = mr_results,
+    mr_or_all = mr_or,
+    mr_results_ivw = mr_ivw,
+    mr_or_ivw = mr_ivw_or
+  )
+  
+  return(results)
+}
+
+print_results <- function(results) {
+  cat(paste0("\nResults for: ", results$analysis_name, "\n"))
+  cat("\nAll MR methods:\n")
+  print(results$mr_results_all)
+  cat("\nOdds Ratios (all methods):\n")
+  print(results$mr_or_all)
+  cat("\nIVW-MRE only:\n")
+  print(results$mr_results_ivw)
+  cat("\nOdds Ratios (IVW-MRE):\n")
+  print(results$mr_or_ivw)
+}

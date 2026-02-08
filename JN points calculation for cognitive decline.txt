@@ -1,0 +1,75 @@
+# Calculate JN points for cognitive function analysis
+rm(list = ls())
+library(dplyr)
+
+# Load and prepare data
+dt <- read.csv("data4.csv")
+
+# Factor conversion
+dt$Ethnicity <- as.factor(dt$Ethnicity)
+dt$Education <- as.factor(dt$Education)
+
+# Variable definitions
+variable_map <- list(
+  list(y = "Delta_Reaction_time", marker = "CSVD_burden_score_norm", name = "CSVD burden"),
+  list(y = "Delta_Reaction_time", marker = "LI.exist", name = "LI"),
+  list(y = "Delta_Reaction_time", marker = "CMB.exist", name = "CMB"),
+  list(y = "Delta_Reaction_time", marker = "EPVS.exist", name = "EPVS"),
+  list(y = "Delta_Reaction_time", marker = "Fezakasscore", name = "TWMH"),
+  list(y = "Delta_Reaction_time", marker = "DWMH.exist", name = "DWMH"),
+  list(y = "Delta_Reaction_time", marker = "PVH.exist", name = "PVH")
+)
+
+path_markers <- sapply(variable_map, function(x) x$marker)
+cont_vars <- c("score", "alps", "FA", "MD", "Reaction_time_20023_1", path_markers)
+
+# Standardize continuous variables
+dt <- dt %>% 
+  mutate(across(all_of(cont_vars), ~ as.numeric(scale(.))))
+
+# Calculate JN points
+jn_results <- data.frame()
+
+for (i in seq_along(variable_map)) {
+  item <- variable_map[[i]]
+  marker_col <- item$marker
+  
+  # Build model formula
+  form <- as.formula(paste("Delta_Reaction_time ~ score * alps *", marker_col, 
+                           "+ Ethnicity + FA + MD + Education + Reaction_time_20023_1"))
+  
+  # Fit model
+  fit <- lm(form, data = dt)
+  betas <- coef(fit)
+  v_cov <- vcov(fit)
+  
+  # Identify interaction term names
+  t2w_name <- names(betas)[grep(paste0("alps:", marker_col), names(betas))][1]
+  if(is.na(t2w_name)) t2w_name <- names(betas)[grep(paste0(marker_col, ":alps"), names(betas))][1]
+  
+  t3w_name <- names(betas)[grep(paste0("score:alps:", marker_col), names(betas))][1]
+  
+  # Create score sequence
+  score_seq <- seq(-2, 2, length.out = 500)
+  
+  # Calculate effect and standard error
+  eff <- betas[t2w_name] + betas[t3w_name] * score_seq
+  se <- sqrt(v_cov[t2w_name, t2w_name] + (score_seq^2) * v_cov[t3w_name, t3w_name] + 
+               2 * score_seq * v_cov[t2w_name, t3w_name])
+  
+  # Calculate upper confidence interval
+  upper <- eff + 1.96 * se
+  
+  # Find JN point
+  jn_point <- score_seq[which.min(abs(upper - 0))]
+  
+  # Store results
+  jn_results <- rbind(jn_results, data.frame(
+    Marker = marker_col,
+    Display_Name = item$name,
+    JN_Point = jn_point
+  ))
+}
+
+# Save results
+write.csv(jn_results, "JN_Points_Cognitive.csv", row.names = FALSE)

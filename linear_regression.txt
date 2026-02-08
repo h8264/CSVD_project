@@ -1,0 +1,13 @@
+
+# cross-sectional associations
+# model1 without FA/MD
+fit <-lm(CSVD_marker ~ alps + Age + Sex + Ethnicity + BMI + Smoking + MET + DM2 + HLD + HTN + CeVD, data = DATA)
+sum <-summary(fit)
+
+# model2 with FA/MD
+fit <-lm(CSVD_marker ~ alps + Age + Sex + Ethnicity + BMI + Smoking + MET + DM2 + HLD + HTN + CeVD + FA + MD, data = DATA)
+sum <-summary(fit)
+
+# interaction 
+fit <-lm(CSVD_marker ~ alps*vrf_score + Age + Sex + Ethnicity + BMI + Smoking + MET + DM2 + HLD + HTN + CeVD + FA + MD, data = DATA)
+summary(fit)
