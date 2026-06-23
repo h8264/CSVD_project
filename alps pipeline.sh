@@ -41,7 +41,7 @@ norm_others() {
     subj=${s}
     vecreg --ref=${FSLDIR}/data/standard/FMRIB58_FA_1mm --input=${workingDir}/data/BL_network/${subj}/dtifit_${subj}_tensor.nii.gz -w=${workingDir}/data/BL_network/${subj}/FA/dtifit_${subj}_FA_FA_to_target_warp.nii.gz --out=${workingDir}/data/FAwarped/dtifit_${subj}_tensor_to_target.nii.gz
 }
-mapfile -t toProcess < "/public/home/pren/IMAGEN/script/to_process.txt"
+mapfile -t toProcess < "/project/script/to_process.txt"
 export -f norm_others
 parallel -j 10 norm_others {} ::: "${toProcess[@]}"
 
@@ -64,13 +64,13 @@ parallel -j 20 extract_dxyz {} ::: "${toProcess[@]}"
 voi2nifti()
 
 # generate probability mask for ROIs
-fslmerge -t combined_masks_L_proj.nii.gz /public/home/pren/IMAGEN/mask/select_roi_manual/dtifit_*_L_proj.nii
+fslmerge -t combined_masks_L_proj.nii.gz /project/mask/select_roi_manual/dtifit_*_L_proj.nii
 fslmaths combined_masks_L_proj.nii.gz -Tmean probability_mask_L_proj.nii
-fslmerge -t combined_masks_R_proj.nii.gz /public/home/pren/IMAGEN/mask/select_roi_manual/dtifit_*_R_proj.nii
+fslmerge -t combined_masks_R_proj.nii.gz /project/mask/select_roi_manual/dtifit_*_R_proj.nii
 fslmaths combined_masks_R_proj.nii.gz -Tmean probability_mask_R_proj.nii
-fslmerge -t combined_masks_L_asso.nii.gz /public/home/pren/IMAGEN/mask/select_roi_manual/dtifit_*_L_asso.nii
+fslmerge -t combined_masks_L_asso.nii.gz /project/mask/select_roi_manual/dtifit_*_L_asso.nii
 fslmaths combined_masks_L_asso.nii.gz -Tmean probability_mask_L_asso.nii
-fslmerge -t combined_masks_R_asso.nii.gz /public/home/pren/IMAGEN/mask/select_roi_manual/dtifit_*_R_asso.nii
+fslmerge -t combined_masks_R_asso.nii.gz /project/mask/select_roi_manual/dtifit_*_R_asso.nii
 fslmaths combined_masks_R_asso.nii.gz -Tmean probability_mask_R_asso.nii
 
 # get thresholded binary mask
@@ -91,32 +91,32 @@ done
 while read i; 
 do 
     subj=${i}
-    a=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dxx_Dxx_to_target.nii.gz -k /public/home/pren/IMAGEN/mask/probability_mask_L_proj_0.4.nii.gz -M`
-    b=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dxx_Dxx_to_target.nii.gz -k /public/home/pren/IMAGEN/mask/probability_mask_R_proj_0.4.nii.gz -M`
-    c=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dxx_Dxx_to_target.nii.gz -k /public/home/pren/IMAGEN/mask/probability_mask_L_asso_0.4.nii.gz -M`
-    d=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dxx_Dxx_to_target.nii.gz -k /public/home/pren/IMAGEN/mask/probability_mask_R_asso_0.4.nii.gz -M`
-    echo ${a},${b},${c},${d} >> /public/home/pren/IMAGEN/data/Dxx1.txt
-done < /public/home/pren/IMAGEN/data/used_subjs1.txt
+    a=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dxx_Dxx_to_target.nii.gz -k /project/mask/probability_mask_L_proj_0.4.nii.gz -M`
+    b=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dxx_Dxx_to_target.nii.gz -k /project/mask/probability_mask_R_proj_0.4.nii.gz -M`
+    c=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dxx_Dxx_to_target.nii.gz -k /project/mask/probability_mask_L_asso_0.4.nii.gz -M`
+    d=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dxx_Dxx_to_target.nii.gz -k /project/mask/probability_mask_R_asso_0.4.nii.gz -M`
+    echo ${a},${b},${c},${d} >> /project/data/Dxx1.txt
+done < /project/data/used_subjs1.txt
 
 while read i; 
 do 
     subj=${i}
-    a=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dyy_Dyy_to_target.nii.gz -k /public/home/pren/IMAGEN/mask/probability_mask_L_proj_0.4.nii.gz -M`
-    b=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dyy_Dyy_to_target.nii.gz -k /public/home/pren/IMAGEN/mask/probability_mask_R_proj_0.4.nii.gz -M`
-    c=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dyy_Dyy_to_target.nii.gz -k /public/home/pren/IMAGEN/mask/probability_mask_L_asso_0.4.nii.gz -M`
-    d=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dyy_Dyy_to_target.nii.gz -k /public/home/pren/IMAGEN/mask/probability_mask_R_asso_0.4.nii.gz -M`
-    echo ${a},${b},${c},${d} >> /public/home/pren/IMAGEN/data/Dyy1.txt
-done < /public/home/pren/IMAGEN/data/used_subjs1.txt
+    a=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dyy_Dyy_to_target.nii.gz -k /project/mask/probability_mask_L_proj_0.4.nii.gz -M`
+    b=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dyy_Dyy_to_target.nii.gz -k /project/mask/probability_mask_R_proj_0.4.nii.gz -M`
+    c=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dyy_Dyy_to_target.nii.gz -k /project/mask/probability_mask_L_asso_0.4.nii.gz -M`
+    d=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dyy_Dyy_to_target.nii.gz -k /project/mask/probability_mask_R_asso_0.4.nii.gz -M`
+    echo ${a},${b},${c},${d} >> /project/data/Dyy1.txt
+done < /project/data/used_subjs1.txt
 
 while read i; 
 do 
     subj=${i}
-    a=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dzz_Dzz_to_target.nii.gz -k /public/home/pren/IMAGEN/mask/probability_mask_L_proj_0.4.nii.gz -M`
-    b=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dzz_Dzz_to_target.nii.gz -k /public/home/pren/IMAGEN/mask/probability_mask_R_proj_0.4.nii.gz -M`
-    c=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dzz_Dzz_to_target.nii.gz -k /public/home/pren/IMAGEN/mask/probability_mask_L_asso_0.4.nii.gz -M`
-    d=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dzz_Dzz_to_target.nii.gz -k /public/home/pren/IMAGEN/mask/probability_mask_R_asso_0.4.nii.gz -M`
-    echo ${a},${b},${c},${d} >> /public/home/pren/IMAGEN/data/Dzz1.txt
-done < /public/home/pren/IMAGEN/data/used_subjs1.txt
+    a=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dzz_Dzz_to_target.nii.gz -k /project/mask/probability_mask_L_proj_0.4.nii.gz -M`
+    b=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dzz_Dzz_to_target.nii.gz -k /project/mask/probability_mask_R_proj_0.4.nii.gz -M`
+    c=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dzz_Dzz_to_target.nii.gz -k /project/mask/probability_mask_L_asso_0.4.nii.gz -M`
+    d=`fslstats ${workingDir}/data/FAwarped/dtifit_${subj}_Dzz_Dzz_to_target.nii.gz -k /project/mask/probability_mask_R_asso_0.4.nii.gz -M`
+    echo ${a},${b},${c},${d} >> /project/data/Dzz1.txt
+done < /project/data/used_subjs1.txt
 
 # calculate ALPS index 
 ALPS.m
